@@ -1,4 +1,4 @@
-"""Phân tích khung hình webcam cho StudyGuard Lite.
+"""Phân tích khung hình webcam cho Trợ lý học tập thông minh.
 
 Module này dùng MediaPipe Face Mesh để:
 - tính EAR (độ mở mắt) và phát hiện buồn ngủ;
@@ -270,7 +270,7 @@ def _preview() -> None:
                 print("Không đọc được khung hình từ webcam.")
                 break
             annotated, state = analyzer.process_frame(frame)
-            cv2.imshow("StudyGuard Lite - vision", annotated)
+            cv2.imshow("Trợ lý học tập thông minh - nhận diện", annotated)
             if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
                 break
             _ = state

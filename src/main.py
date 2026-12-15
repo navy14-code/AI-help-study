@@ -1,4 +1,4 @@
-"""Điểm chạy StudyGuard Lite: nối camera, bản quyền và giao diện.
+"""Điểm chạy Trợ lý học tập thông minh: nối camera và giao diện.
 
 Luồng webcam nằm trong ui_app.py. File này chỉ tạo các đối tượng và bắt lỗi
 để máy không có camera, hoặc thiếu thư viện, không tắt ngang không lời nhắn.
@@ -17,7 +17,6 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from trial_manager import TrialManager
 from ui_app import StudyGuardApp
 from vision import StudyVisionAnalyzer
 
@@ -39,19 +38,18 @@ def _report_error(exc: BaseException) -> None:
     except OSError:
         pass
 
-    message = f"Không mở được StudyGuard Lite.\n\n{exc}\n\nChi tiết đã ghi tại:\n{_log_path()}"
+    message = f"Không mở được Trợ lý học tập thông minh.\n\n{exc}\n\nChi tiết đã ghi tại:\n{_log_path()}"
     if os.name == "nt":
-        ctypes.windll.user32.MessageBoxW(None, message, "StudyGuard Lite", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, message, "Trợ lý học tập thông minh", 0x10)
     else:
         print(message, file=sys.stderr)
 
 
 def main() -> None:
-    print("StudyGuard Lite đang chạy. Đóng cửa sổ để thoát.")
+    print("Ung dung dang chay. Dong cua so de thoat.")
     try:
-        trial = TrialManager()
         vision = StudyVisionAnalyzer()
-        app = StudyGuardApp(trial, vision)
+        app = StudyGuardApp(vision)
         app.mainloop()
     except Exception as exc:
         traceback.print_exc()

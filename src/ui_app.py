@@ -1,14 +1,11 @@
-"""Giao diện StudyGuard Lite: webcam, trạng thái, Pomodoro và kích hoạt bản quyền."""
+"""Giao diện Trợ lý học tập thông minh: webcam, trạng thái và Pomodoro."""
 
 from __future__ import annotations
 
 import ctypes
 import os
-import sys
 import threading
 import time
-import winsound
-from pathlib import Path
 
 # Đặt DPI trước khi Tkinter tạo cửa sổ, nếu không chữ bị mờ trên màn hình Windows.
 if os.name == "nt":
@@ -23,37 +20,26 @@ if os.name == "nt":
 import cv2
 import customtkinter as ctk
 from PIL import Image
+try:
+    import pyttsx3
+except ImportError:
+    pyttsx3 = None
 
 STUDY_SECONDS = 25 * 60
 BREAK_SECONDS = 5 * 60
 ALERT_GAP_SECONDS = 8.0
 
-# Bảng giá mẫu cho phần thuyết trình, không nối cổng thanh toán thật.
-PRICE_MONTH = "29.000đ"
-PRICE_EXAM = "79.000đ"
-
-
-def asset_path(name: str) -> Path:
-    """Tìm file trong thư mục assets cả khi chạy source lẫn khi đóng gói PyInstaller."""
-    if getattr(sys, "frozen", False):
-        base = Path(getattr(sys, "_MEIPASS"))
-    else:
-        base = Path(__file__).resolve().parent.parent
-    return base / "assets" / name
-
-
 class StudyGuardApp(ctk.CTk):
     """Cửa sổ chính. Camera chạy ở luồng riêng; Tkinter chỉ việc vẽ."""
 
-    def __init__(self, trial_manager, vision_analyzer) -> None:
+    def __init__(self, vision_analyzer) -> None:
         super().__init__()
-        self.trial = trial_manager
         self.vision = vision_analyzer
 
         ctk.set_appearance_mode("light")
         ctk.set_default_color_theme("blue")
 
-        self.title("StudyGuard Lite v1.0")
+        self.title("Trợ lý học tập thông minh")
         self.configure(fg_color="#F3F6F8")
         self.minsize(1040, 700)
         self.geometry("1080x720")
@@ -66,11 +52,13 @@ class StudyGuardApp(ctk.CTk):
         self._thread: threading.Thread | None = None
 
         self.phase = "study"
-        self.remaining = STUDY_SECONDS
+        self.study_seconds = STUDY_SECONDS
+        self.break_seconds = BREAK_SECONDS
+        self.remaining = self.study_seconds
         self.timer_running = False
         self._phase_deadline = time.monotonic() + self.remaining
         self._last_alert = 0.0
-        self._upgrade_win: ctk.CTkToplevel | None = None
+        self._tts_lock = threading.Lock()
 
         self._font_title = ctk.CTkFont(family="Segoe UI", size=22, weight="bold")
         self._font_body = ctk.CTkFont(family="Segoe UI", size=14)
@@ -79,17 +67,14 @@ class StudyGuardApp(ctk.CTk):
         self._font_badge = ctk.CTkFont(family="Segoe UI", size=18, weight="bold")
 
         self._build_layout()
-        self._apply_license()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._thread = threading.Thread(target=self._camera_loop, name="studyguard-camera", daemon=True)
         self._thread.start()
         self.after(50, self._poll_camera)
         self.after(200, self._tick_pomodoro)
-        # Popup kích hoạt chỉ hiện khi đã hết hạn, sau khi cửa sổ chính đã hiện.
-        self.after(400, self._show_lock_popup_if_needed)
 
     def _build_layout(self) -> None:
-        """Dựng thanh bản quyền, khung webcam và cột trạng thái / Pomodoro."""
+        """Dựng thanh tiêu đề, khung webcam và cột trạng thái / Pomodoro."""
         self.grid_columnconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=0)
         self.grid_rowconfigure(1, weight=1)
@@ -100,7 +85,7 @@ class StudyGuardApp(ctk.CTk):
 
         titles = ctk.CTkFrame(header, fg_color="transparent")
         titles.grid(row=0, column=0, sticky="w", padx=20, pady=14)
-        ctk.CTkLabel(titles, text="StudyGuard Lite", font=self._font_title, text_color="#1E3A4C").pack(anchor="w")
+        ctk.CTkLabel(titles, text="Trợ lý học tập thông minh", font=self._font_title, text_color="#1E3A4C").pack(anchor="w")
         ctk.CTkLabel(
             titles,
             text="Nhắc tập trung và nghỉ đúng lúc cho học sinh lớp 9",
@@ -108,18 +93,12 @@ class StudyGuardApp(ctk.CTk):
             text_color="#5C6B76",
         ).pack(anchor="w")
 
-        license_box = ctk.CTkFrame(header, fg_color="transparent")
-        license_box.grid(row=0, column=1, sticky="e", padx=20, pady=14)
-        self.license_label = ctk.CTkLabel(license_box, text="", font=self._font_body, text_color="#1E4E6B")
-        self.license_label.pack(anchor="e")
-        self.btn_upgrade = ctk.CTkButton(
-            license_box,
-            text="Nâng cấp Gói Tháng / Nhập Key",
-            font=self._font_small,
-            height=32,
-            command=self._open_upgrade_dialog,
-        )
-        self.btn_upgrade.pack(anchor="e", pady=(6, 0))
+        ctk.CTkLabel(
+            header,
+            text="Giữ tư thế đúng · Tránh buồn ngủ",
+            font=self._font_body,
+            text_color="#1E4E6B",
+        ).grid(row=0, column=1, sticky="e", padx=20, pady=14)
 
         self.video_label = ctk.CTkLabel(
             self,
@@ -175,12 +154,50 @@ class StudyGuardApp(ctk.CTk):
             anchor="w", padx=16, pady=(4, 8)
         )
 
+        ctk.CTkLabel(side, text="Cài đặt thời gian", font=self._font_body, text_color="#5C6B76").pack(anchor="w", padx=16, pady=(8, 0))
+        time_settings = ctk.CTkFrame(side, fg_color="#F7FAFC", corner_radius=12)
+        time_settings.pack(fill="x", padx=16, pady=(4, 8))
+
+        study_row = ctk.CTkFrame(time_settings, fg_color="transparent")
+        study_row.pack(fill="x", padx=10, pady=(8, 2))
+        ctk.CTkLabel(study_row, text="Học (phút)", font=self._font_small, text_color="#1E3A4C").pack(side="left")
+        self.study_entry = ctk.CTkEntry(study_row, width=70, height=30, justify="center")
+        self.study_entry.insert(0, str(STUDY_SECONDS // 60))
+        self.study_entry.pack(side="right")
+
+        break_row = ctk.CTkFrame(time_settings, fg_color="transparent")
+        break_row.pack(fill="x", padx=10, pady=2)
+        ctk.CTkLabel(break_row, text="Nghỉ (phút)", font=self._font_small, text_color="#1E3A4C").pack(side="left")
+        self.break_entry = ctk.CTkEntry(break_row, width=70, height=30, justify="center")
+        self.break_entry.insert(0, str(BREAK_SECONDS // 60))
+        self.break_entry.pack(side="right")
+
+        ctk.CTkButton(
+            time_settings,
+            text="Áp dụng thời gian",
+            height=32,
+            command=self._apply_timer_settings,
+        ).pack(fill="x", padx=10, pady=(6, 8))
+        self.timer_settings_status = ctk.CTkLabel(
+            time_settings,
+            text="",
+            font=self._font_small,
+            text_color="#1F7A4D",
+        )
+        self.timer_settings_status.pack(anchor="w", padx=10, pady=(0, 8))
+
         ctk.CTkLabel(side, text="Pomodoro", font=self._font_body, text_color="#5C6B76").pack(anchor="w", padx=16, pady=(8, 0))
         self.phase_label = ctk.CTkLabel(side, text="Sẵn sàng học", font=self._font_body, text_color="#1E4E6B")
         self.phase_label.pack(anchor="w", padx=16)
         self.timer_label = ctk.CTkLabel(side, text="25:00", font=self._font_timer, text_color="#1E3A4C")
         self.timer_label.pack(anchor="w", padx=16, pady=(0, 4))
-        ctk.CTkLabel(side, text="Học 25 phút  ·  Nghỉ 5 phút", font=self._font_small, text_color="#7A8792").pack(anchor="w", padx=16)
+        self.timer_summary = ctk.CTkLabel(
+            side,
+            text=f"Học {STUDY_SECONDS // 60} phút  ·  Nghỉ {BREAK_SECONDS // 60} phút",
+            font=self._font_small,
+            text_color="#7A8792",
+        )
+        self.timer_summary.pack(anchor="w", padx=16)
 
         buttons = ctk.CTkFrame(side, fg_color="transparent")
         buttons.pack(fill="x", padx=16, pady=(10, 4))
@@ -209,126 +226,42 @@ class StudyGuardApp(ctk.CTk):
         )
         self.btn_reset.pack(fill="x")
 
-        self.lock_label = ctk.CTkLabel(
-            side,
-            text="",
-            font=self._font_small,
-            text_color="#9B2C2C",
-            wraplength=290,
-            justify="left",
-            height=36,
-        )
-        self.lock_label.pack(anchor="w", padx=16, pady=(8, 12))
-
-    def _apply_license(self, status: dict | None = None) -> None:
-        """Cập nhật dòng bản quyền và khóa nút bắt đầu nếu hết hạn dùng thử."""
-        if status is None:
-            status = self.trial.check_status()
-        if status["is_licensed"]:
-            self.license_label.configure(text="Đã kích hoạt Gói Tháng", text_color="#1F7A4D")
-        elif status["is_active"]:
-            self.license_label.configure(
-                text=f"Dùng thử miễn phí: còn {status['days_left']} ngày",
-                text_color="#1E4E6B",
+    def _apply_timer_settings(self) -> None:
+        """Áp dụng thời lượng học và nghỉ do người dùng nhập."""
+        try:
+            study_minutes = int(self.study_entry.get().strip())
+            break_minutes = int(self.break_entry.get().strip())
+        except ValueError:
+            self.timer_settings_status.configure(text="Vui lòng nhập số phút.", text_color="#9B2C2C")
+            return
+        if not (1 <= study_minutes <= 180 and 1 <= break_minutes <= 60):
+            self.timer_settings_status.configure(
+                text="Học: 1–180 phút; nghỉ: 1–60 phút.",
+                text_color="#9B2C2C",
             )
-        else:
-            self.license_label.configure(text="Đã hết hạn dùng thử", text_color="#9B2C2C")
-
-        if status["is_active"]:
-            self.btn_start.configure(state="normal")
-            self.lock_label.configure(text="")
-        else:
-            self.timer_running = False
-            self.btn_start.configure(state="disabled")
-            self.lock_label.configure(text="Hết 3 ngày dùng thử. Hãy nhập Key để bắt đầu phiên học.")
-            self.phase_label.configure(text="Phiên học đang khóa")
-
-    def _show_lock_popup_if_needed(self) -> None:
-        status = self.trial.check_status()
-        if not status["is_active"]:
-            self._open_upgrade_dialog()
-
-    def _open_upgrade_dialog(self) -> None:
-        """Cửa sổ bảng giá mẫu và ô nhập License Key."""
-        if self._upgrade_win is not None and self._upgrade_win.winfo_exists():
-            self._upgrade_win.focus()
             return
 
-        dialog = ctk.CTkToplevel(self)
-        self._upgrade_win = dialog
-        dialog.title("Nâng cấp StudyGuard Lite")
-        dialog.configure(fg_color="#F3F6F8")
-        dialog.resizable(False, False)
-        dialog.transient(self)
-        self.update_idletasks()
-        dialog.geometry(f"460x640+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 40}")
-        dialog.lift()
-        dialog.focus_force()
-        dialog.grab_set()
-
-        ctk.CTkLabel(dialog, text="Chọn gói và nhập mã kích hoạt", font=self._font_title, text_color="#1E3A4C").pack(
-            anchor="w", padx=20, pady=(18, 4)
+        self.study_seconds = study_minutes * 60
+        self.break_seconds = break_minutes * 60
+        self.timer_running = False
+        self.phase = "study"
+        self.remaining = self.study_seconds
+        self._phase_deadline = time.monotonic() + self.remaining
+        self.btn_start.configure(text="Bắt đầu phiên học AI")
+        self.phase_label.configure(text="Sẵn sàng học")
+        self._update_timer_label()
+        self.timer_summary.configure(
+            text=f"Học {study_minutes} phút  ·  Nghỉ {break_minutes} phút"
         )
-        ctk.CTkLabel(
-            dialog,
-            text="Bản demo cho bài thi: thanh toán chỉ là bảng giá mẫu. Nhập đúng mã là mở khóa ngay.",
-            font=self._font_small,
-            text_color="#5C6B76",
-            wraplength=410,
-            justify="left",
-        ).pack(anchor="w", padx=20, pady=(0, 10))
-
-        self._price_card(dialog, "Gói Tháng", PRICE_MONTH, "Theo dõi tập trung trong 1 tháng ôn tập.").pack(fill="x", padx=20, pady=4)
-        self._price_card(dialog, "Gói ôn thi 3 tháng", PRICE_EXAM, "Dùng xuyên suốt kỳ thi vào lớp 10.").pack(fill="x", padx=20, pady=4)
-
-        ctk.CTkLabel(dialog, text="License Key", font=self._font_body, text_color="#1E3A4C").pack(anchor="w", padx=20, pady=(14, 4))
-        self.key_entry = ctk.CTkEntry(dialog, placeholder_text="Ví dụ: SG9-VIP-2026", height=38, font=self._font_body)
-        self.key_entry.pack(fill="x", padx=20)
-        self.key_entry.bind("<Return>", lambda _event: self._submit_key())
-
-        self.key_result = ctk.CTkLabel(dialog, text="", font=self._font_small, text_color="#5C6B76", wraplength=410, justify="left")
-        self.key_result.pack(anchor="w", padx=20, pady=(8, 4))
-
-        ctk.CTkButton(dialog, text="Kích hoạt", command=self._submit_key).pack(fill="x", padx=20, pady=(4, 6))
-        ctk.CTkButton(
-            dialog,
-            text="Đóng",
-            fg_color="#6B7280",
-            hover_color="#4B5563",
-            command=dialog.destroy,
-        ).pack(fill="x", padx=20, pady=(0, 8))
-        ctk.CTkLabel(
-            dialog,
-            text="Mã demo nằm trong README.md, mục Mã kích hoạt.",
-            font=self._font_small,
-            text_color="#7A8792",
-        ).pack(anchor="w", padx=20)
-
-    def _price_card(self, parent, title: str, price: str, detail: str) -> ctk.CTkFrame:
-        card = ctk.CTkFrame(parent, fg_color="#FFFFFF", corner_radius=12)
-        ctk.CTkLabel(card, text=title, font=self._font_body, text_color="#1E3A4C").pack(anchor="w", padx=14, pady=(10, 0))
-        ctk.CTkLabel(card, text=price, font=self._font_title, text_color="#1E4E6B").pack(anchor="w", padx=14)
-        ctk.CTkLabel(card, text=detail, font=self._font_small, text_color="#5C6B76").pack(anchor="w", padx=14, pady=(0, 10))
-        return card
-
-    def _submit_key(self) -> None:
-        """Gửi mã sang TrialManager và mở lại nút học nếu mã đúng."""
-        key = self.key_entry.get()
-        if self.trial.activate_license(key):
-            self.key_result.configure(text="Kích hoạt thành công. Bạn có thể bắt đầu phiên học.", text_color="#1F7A4D")
-            self._apply_license()
-        else:
-            self.key_result.configure(text="Mã không hợp lệ. Kiểm tra lại từng ký tự.", text_color="#9B2C2C")
+        self.timer_settings_status.configure(
+            text=f"Đã đặt học {study_minutes} phút, nghỉ {break_minutes} phút.",
+            text_color="#1F7A4D",
+        )
 
     def _on_start(self) -> None:
-        """Bắt đầu hoặc tiếp tục phiên học. Không chạy khi hết hạn dùng thử."""
-        status = self.trial.check_status()
-        self._apply_license(status)
-        if not status["is_active"]:
-            self._open_upgrade_dialog()
-            return
+        """Bắt đầu hoặc tiếp tục phiên học."""
         if self.remaining <= 0:
-            self.remaining = STUDY_SECONDS if self.phase == "study" else BREAK_SECONDS
+            self.remaining = self.study_seconds if self.phase == "study" else self.break_seconds
         self._phase_deadline = time.monotonic() + self.remaining
         self.timer_running = True
         self.btn_start.configure(text="Tiếp tục")
@@ -344,18 +277,14 @@ class StudyGuardApp(ctk.CTk):
         self._update_timer_label()
 
     def _on_reset(self) -> None:
-        """Đưa đồng hồ về 25:00 và dừng phiên."""
+        """Đưa đồng hồ về thời gian học đã chọn và dừng phiên."""
         self.timer_running = False
         self.phase = "study"
-        self.remaining = STUDY_SECONDS
+        self.remaining = self.study_seconds
         self._phase_deadline = time.monotonic() + self.remaining
         self.btn_start.configure(text="Bắt đầu phiên học AI")
         self.timer_label.configure(text_color="#1E3A4C")
-        status = self.trial.check_status()
-        if status["is_active"]:
-            self.phase_label.configure(text="Sẵn sàng học")
-        else:
-            self.phase_label.configure(text="Phiên học đang khóa")
+        self.phase_label.configure(text="Sẵn sàng học")
         self._update_timer_label()
 
     def _tick_pomodoro(self) -> None:
@@ -372,17 +301,19 @@ class StudyGuardApp(ctk.CTk):
         self.after(200, self._tick_pomodoro)
 
     def _switch_phase(self) -> None:
-        """Hết giờ học thì sang giờ nghỉ, và ngược lại. Có một tiếng chuông ngắn."""
+        """Hết giờ học thì sang giờ nghỉ, và ngược lại. Có thông báo bằng giọng nói."""
         if self.phase == "study":
+            message = "Hết giờ học. Hãy nghỉ ngơi."
             self.phase = "break"
-            self.remaining = BREAK_SECONDS
+            self.remaining = self.break_seconds
         else:
+            message = "Hết giờ nghỉ. Đã đến lúc bắt đầu học."
             self.phase = "study"
-            self.remaining = STUDY_SECONDS
+            self.remaining = self.study_seconds
         self._phase_deadline = time.monotonic() + self.remaining
         self._refresh_phase_label()
         self._update_timer_label()
-        self._play_alert()
+        self._play_alert(message)
 
     def _refresh_phase_label(self) -> None:
         if self.phase == "study":
@@ -518,7 +449,7 @@ class StudyGuardApp(ctk.CTk):
         self.detail_label.configure(text=detail)
 
     def _maybe_alert(self, state: dict) -> None:
-        """Kêu tối đa một lần mỗi 8 giây, chỉ trong lúc đồng hồ học đang chạy."""
+        """Cảnh báo bằng giọng nói tối đa một lần mỗi 8 giây, chỉ trong pha học."""
         if not self.timer_running or self.phase != "study":
             return
         if not (state["is_drowsy"] or state["is_too_close"]):
@@ -526,23 +457,41 @@ class StudyGuardApp(ctk.CTk):
         now = time.monotonic()
         if now - self._last_alert < ALERT_GAP_SECONDS:
             return
-        self._play_alert()
+        if state["is_drowsy"] and state["is_too_close"]:
+            message = "Cảnh báo. Bạn đang buồn ngủ và ngồi quá sát màn hình."
+        elif state["is_drowsy"]:
+            message = "Cảnh báo buồn ngủ. Hãy mở mắt và nghỉ ngơi."
+        else:
+            message = "Cảnh báo. Hãy ngả người ra và giữ khoảng cách với màn hình."
+        self._play_alert(message)
 
-    def _play_alert(self) -> None:
-        """Ưu tiên file assets/alert.wav. Không có file thì dùng tiếng Beep của Windows."""
+    def _play_alert(self, message: str | None = None) -> None:
+        """Đọc cảnh báo bằng giọng nói trên luồng riêng."""
         self._last_alert = time.monotonic()
-        wav = asset_path("alert.wav")
-        try:
-            if wav.is_file():
-                flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
-                winsound.PlaySound(str(wav), flags)
-                return
-        except RuntimeError:
-            pass
-        try:
-            winsound.MessageBeep(winsound.MB_ICONASTERISK)
-        except RuntimeError:
-            pass
+        if message is None:
+            if self.phase == "study":
+                message = "Hết giờ học. Hãy nghỉ ngơi."
+            else:
+                message = "Hết giờ nghỉ. Đã đến lúc bắt đầu học."
+        threading.Thread(
+            target=self._speak,
+            args=(message,),
+            name="studyguard-tts",
+            daemon=True,
+        ).start()
+
+    def _speak(self, message: str) -> None:
+        if pyttsx3 is None:
+            return
+        with self._tts_lock:
+            try:
+                engine = pyttsx3.init()
+                engine.setProperty("rate", 175)
+                engine.say(message)
+                engine.runAndWait()
+                engine.stop()
+            except (RuntimeError, OSError):
+                pass
 
     def _on_close(self) -> None:
         """Dừng luồng camera rồi mới đóng cửa sổ, để đèn webcam tắt theo."""

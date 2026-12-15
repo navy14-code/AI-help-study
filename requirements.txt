@@ -1,4 +1,4 @@
-# StudyGuard Lite v1.0
+# Trợ lý học tập thông minh
 # Ghim phiên bản để máy thi cài lại ra cùng một kết quả.
 # NumPy phải < 2: MediaPipe 0.10.21 không chạy với NumPy 2.
 numpy>=1.26,<2
@@ -7,3 +7,4 @@ mediapipe==0.10.21
 customtkinter==5.2.2
 pillow==10.4.0
 pyinstaller==6.11.1
+pyttsx3==2.90
