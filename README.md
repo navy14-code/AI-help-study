@@ -1,68 +1,68 @@
 # Trợ lý học tập thông minh
 
-Ứng dụng desktop trên Windows giúp học sinh duy trì tư thế, phát hiện buồn ngủ và quản lý thời gian học bằng Pomodoro.
+Ứng dụng desktop trên Windows giúp học sinh lớp 9 giữ tư thế đúng, không ngủ gật, không bỏ bàn học và quản lý thời gian học bằng Pomodoro. Mọi lời nhắc đều bằng **giọng nói tiếng Việt** thân thiện.
 
 ## Cấu trúc
 
 ```text
-Trợ lý học tập thông minh/
+AI-help-study/
 ├── src/
-│   ├── main.py
-│   ├── vision.py
-│   └── ui_app.py
-├── requirements.txt
-└── StudyGuardLite.spec
+│   ├── main.py          # điểm chạy
+│   ├── ui_app.py        # giao diện
+│   ├── vision.py        # nhận diện nhắm mắt, ngồi sát, rời bàn
+│   └── audio.py         # phát giọng nhắc nhở
+├── assets/
+│   ├── sounds/          # các file giọng nói .mp3 có sẵn
+│   └── models/face_landmarker.task   # mô hình MediaPipe
+├── tools/generate_voices.py          # tạo lại file giọng nói
+└── requirements.txt
 ```
 
-## Yêu cầu
-
-- Windows 10/11
-- Webcam
-- Loa hoặc tai nghe
-- Python 3.11 64-bit
-
-## Cài đặt
+## Cài đặt và chạy
 
 ```powershell
-cd D:\Desktop\StudyGuardLite\StudyGuardLite
-py -3.11 -m venv .venv
+cd "C:\Users\hunte\OneDrive\Desktop\AI-help-study"
+python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe src\main.py
 ```
 
 ## Sử dụng
 
-1. Cho phép Windows truy cập webcam.
-2. Nhập thời gian học và thời gian nghỉ bằng phút.
-3. Bấm **Áp dụng thời gian**.
-4. Bấm **Bắt đầu phiên học AI**.
-5. Giữ khuôn mặt trong khung hình.
+1. Chọn thời lượng: 25, 40, 50 phút hoặc **Tự chọn**.
+2. Bấm **▶ Bắt đầu học** và ngồi đối diện camera.
+3. Bấm **♪ Nghe thử** để kiểm tra loa.
 
-Ngoài mặc định 25 phút học và 5 phút nghỉ, thời gian có thể đặt:
+Giọng nhắc chỉ phát khi đang trong **giờ học** và đồng hồ đang chạy:
 
-- Học: từ 1 đến 180 phút
-- Nghỉ: từ 1 đến 60 phút
+| Tình huống | Điều kiện | Lời nhắc |
+|---|---|---|
+| Buồn ngủ | Nhắm mắt liên tục 2 giây | “Ơi, hình như bạn đang buồn ngủ rồi…” |
+| Ngồi quá sát | Mặt chiếm > 38% bề ngang khung hình trong 4 giây | “Bạn đang ngồi sát màn hình quá đấy…” |
+| Rời bàn học | Không thấy mặt trong 10 giây | “Bạn ơi, quay lại bàn học nào!” |
+| Quay lại | Thấy mặt trở lại sau khi đã nhắc | “Chào mừng bạn quay lại!” |
+| Hết giờ học / nghỉ | Theo Pomodoro | Nhắc nghỉ ngơi / học tiếp |
 
-## Nhận diện
+## Căn chỉnh nhận diện
 
-- EAR dưới `0.21` trong `2.5 giây`: phát hiện buồn ngủ.
-- Khuôn mặt rộng trên `38%` khung hình trong `5 giây`: phát hiện ngồi quá sát.
-- Khi phát hiện trạng thái không an toàn trong pha học, ứng dụng đọc cảnh báo bằng giọng nói.
-- Cảnh báo từ nhận diện được giới hạn tối đa một lần mỗi 8 giây.
+Các ngưỡng nằm ở đầu [src/vision.py](src/vision.py) (`BLINK_THRESHOLD`, `DROWSY_SECONDS`, `CLOSE_FACE_RATIO`, `AWAY_SECONDS`...).
+Chạy chế độ kiểm tra để xem thông số trực tiếp trên hình:
 
-Ngưỡng có thể điều chỉnh ở đầu [src/vision.py](/D:/Desktop/StudyGuardLite/StudyGuardLite/src/vision.py).
+```powershell
+.\.venv\Scripts\python.exe src\vision.py
+```
 
-## Công nghệ
+## Đổi câu nhắc / giọng đọc
 
-- CustomTkinter
-- OpenCV
-- MediaPipe
-- Pillow
-- pyttsx3
-- PyInstaller
+Sửa `MESSAGES` hoặc `VOICE` trong [tools/generate_voices.py](tools/generate_voices.py), rồi chạy (cần Internet):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install edge-tts
+.\.venv\Scripts\python.exe tools\generate_voices.py --force
+```
 
 ## Đóng gói EXE
 
 ```powershell
-.\.venv\Scripts\pyinstaller.exe --noconfirm --clean --onefile --windowed --name TroLyHocTapThongMinh --collect-all mediapipe --collect-all customtkinter src\main.py
+.\.venv\Scripts\pyinstaller.exe --noconfirm --clean --onefile --windowed --name TroLyHocTapThongMinh --collect-all mediapipe --collect-all customtkinter --add-data "assets;assets" src\main.py
 ```

@@ -17,6 +17,7 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from audio import VoicePlayer
 from ui_app import StudyGuardApp
 from vision import StudyVisionAnalyzer
 
@@ -49,7 +50,8 @@ def main() -> None:
     print("Ung dung dang chay. Dong cua so de thoat.")
     try:
         vision = StudyVisionAnalyzer()
-        app = StudyGuardApp(vision)
+        voice = VoicePlayer()
+        app = StudyGuardApp(vision, voice)
         app.mainloop()
     except Exception as exc:
         traceback.print_exc()

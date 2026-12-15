@@ -7,4 +7,5 @@ mediapipe==0.10.21
 customtkinter==5.2.2
 pillow==10.4.0
 pyinstaller==6.11.1
-pyttsx3==2.90
+# Chỉ cần khi muốn tạo lại file giọng nói (tools/generate_voices.py):
+# edge-tts==7.4.2
